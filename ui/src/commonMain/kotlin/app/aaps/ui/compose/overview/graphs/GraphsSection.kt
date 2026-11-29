@@ -98,7 +98,7 @@ import kotlin.math.abs
  * Scroll/Zoom states are pre-allocated (up to [GraphConfig.MAX_SECONDARY_GRAPHS])
  * to avoid dynamic composable state issues with Vico's remember-based states.
  */
-/** Fixed graph layout used in simple mode: BG (no overlays), IOB+BAS (no overlays), COB */
+/** Fixed graph layout used in simple mode: BG with upright basal, IOB (no overlays), COB */
 private val SIMPLE_MODE_CONFIG = GraphConfig(
     bgOverlays = emptyList(),
     iobOverlays = emptyList(),
@@ -663,7 +663,7 @@ fun GraphsSection(
                     .height(graphConfig.iobHeight.dp - REMOVED_TIME_LABELS_HEIGHT)
             )
             GraphNameRow(
-                name = stringResource(InterfacesStrings.values_with_slash, stringResource(CoreUiStrings.iob), stringResource(CoreUiStrings.basal_shortname)),
+                name = stringResource(CoreUiStrings.iob),
                 editName = stringResource(CoreUiStrings.iob),
                 onEdit = if (isSimpleMode) null else ({ editingIobOverlays = true }),
                 modifier = Modifier
@@ -673,7 +673,7 @@ fun GraphsSection(
         }
         if (editingIobOverlays) {
             GraphSeriesBottomSheet(
-                title = stringResource(InterfacesStrings.values_with_slash, stringResource(CoreUiStrings.iob), stringResource(CoreUiStrings.basal_shortname)),
+                title = stringResource(CoreUiStrings.iob),
                 selectedSeries = graphConfig.iobOverlays,
                 availableSeries = listOf(SeriesType.ACTIVITY),
                 height = graphConfig.iobHeight,

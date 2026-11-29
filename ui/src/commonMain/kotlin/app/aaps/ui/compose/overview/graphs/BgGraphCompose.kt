@@ -66,9 +66,8 @@ import kotlin.concurrent.Volatile
 import kotlin.math.round
 
 /** Series identifiers */
-/** Basal on BG graph — deprecated, now shown as flipped overlay on IOB graph. Set to true to restore. */
-@Deprecated("Basal moved to IOB graph as flipped overlay")
-private const val showBasalOnBgGraph = false
+/** Keep the upright basal overlay small so low glucose values remain legible. */
+private const val BG_BASAL_HEIGHT_FRACTION = 0.20
 
 private const val SERIES_REGULAR = "regular"
 private const val SERIES_BUCKETED = "bucketed"
@@ -141,13 +140,13 @@ private class MutableYRangeProvider(
 /**
  * BG Graph using Vico — dual-layer chart.
  *
- * Layer 0 (start axis): BG readings — regular (outlined circles) + bucketed (filled, range-colored)
- * Layer 1 (end axis, hidden): Basal — profile (dashed step) + actual delivered (solid step + area fill)
+ * Layer 0 (end axis, hidden): Basal — profile (dashed step) + actual delivered (solid step + solid area fill)
+ * Layer 1 (start axis): BG readings — regular (outlined circles) + bucketed (filled, range-colored)
  * Layer 5 (start axis): treatment markers — a manual bolus above the reading pointing down at it,
  * carbs below it pointing up, and a measured value (calibration, BG check) sits on its own value. See
  * [treatmentMarkers] for the placement rules.
  *
- * Basal Y-axis is scaled so maxBasal occupies [BASAL_HEIGHT_FRACTION] of the chart height (maxY = maxBasal / BASAL_HEIGHT_FRACTION).
+ * The basal axis starts at 0, and maxBasal uses [BG_BASAL_HEIGHT_FRACTION] of the graph height.
  *
  * The insulin activity overlay has no axis of its own: it is mapped into the BG axis' units with
  * zero at the low mark (see [activityOverlayScale]), and never changes the BG scale.
@@ -182,10 +181,9 @@ fun BgGraphCompose(
     val targetData by viewModel.targetLineFlow.collectAsStateWithLifecycle()
     val treatmentData by viewModel.treatmentGraphFlow.collectAsStateWithLifecycle()
 
-    // Basal on BG graph is deprecated — now shown as flipped overlay on IOB graph instead.
-    // Keep the layer structure intact (dummy data) to avoid chart restructuring.
-    @Suppress("DEPRECATION")
-    val basalData = if (showBasalOnBgGraph) rawBasalData else BasalGraphData(emptyList(), emptyList(), 0.0)
+    // Round 5: use the actual basal-rate graph data in the main BG panel.
+    // This affects drawing only; it does not change delivered insulin or the loop.
+    val basalData = rawBasalData
     val epsPoints by viewModel.epsGraphFlow.collectAsStateWithLifecycle()
     val showActivity = SeriesType.ACTIVITY in bgOverlays
     val activityData by viewModel.activityGraphFlow.collectAsStateWithLifecycle()
@@ -321,7 +319,7 @@ fun BgGraphCompose(
     }
 
     // =========================================================================
-    // Basal layer lines (layer 1) — always 2 lines: [profileLine, actualLine]
+    // Basal layer lines (layer 0) — always 2 lines: [profileLine, actualLine]
     // =========================================================================
 
     // Profile basal: dashed line, no fill, step connector
@@ -339,12 +337,12 @@ fun BgGraphCompose(
         )
     }
 
-    // Actual delivered basal: solid line with semi-transparent area fill, step connector
+    // Actual delivered basal: upright solid step area filled down to the zero baseline.
     val actualBasalLine = remember(basalColor) {
         LineCartesianLayer.Line(
             fill = LineCartesianLayer.LineFill.single(Fill(basalColor)),
             stroke = LineCartesianLayer.LineStroke.Continuous(thickness = 1.dp),
-            areaFill = LineCartesianLayer.AreaFill.single(Fill(basalColor.copy(alpha = 0.3f))),
+            areaFill = LineCartesianLayer.AreaFill.single(Fill(basalColor)),
             interpolator = Square
         )
     }
@@ -448,9 +446,9 @@ fun BgGraphCompose(
         }
     }
 
-    // Basal Y-axis range: maxBasal / BASAL_HEIGHT_FRACTION so basal occupies that fraction of chart height
+    // Separate basal axis: zero is at the bottom; the tallest basal step reaches 20% of BG height.
     val basalMaxY = remember(basalData.maxBasal) {
-        if (basalData.maxBasal > 0.0) basalData.maxBasal / BASAL_HEIGHT_FRACTION else 1.0
+        if (basalData.maxBasal > 0.0) basalData.maxBasal / BG_BASAL_HEIGHT_FRACTION else 1.0
     }
 
     // =========================================================================
@@ -498,17 +496,17 @@ fun BgGraphCompose(
 
     CartesianChartHost(
         chart = rememberCartesianChart(
-            // Layer 0: BG (start axis, visible)
-            rememberLineCartesianLayer(
-                lineProvider = LineCartesianLayer.LineProvider.series(bgLines),
-                rangeProvider = startAxisRangeProvider,
-                verticalAxisPosition = Axis.Position.Vertical.Start
-            ),
-            // Layer 1: Basal (end axis, hidden — no endAxis parameter)
+            // Layer 0: Basal (end axis, hidden; drawn behind glucose readings)
             rememberLineCartesianLayer(
                 lineProvider = LineCartesianLayer.LineProvider.series(basalLines),
                 rangeProvider = endAxisRangeProvider,
                 verticalAxisPosition = Axis.Position.Vertical.End
+            ),
+            // Layer 1: BG (start axis, visible)
+            rememberLineCartesianLayer(
+                lineProvider = LineCartesianLayer.LineProvider.series(bgLines),
+                rangeProvider = startAxisRangeProvider,
+                verticalAxisPosition = Axis.Position.Vertical.Start
             ),
             // Layer 2: Target line (start axis — shares BG Y-axis range)
             rememberLineCartesianLayer(
@@ -687,7 +685,30 @@ private suspend fun submitBgModel(
     // matching the COB graph. The per-layer logic below already handles empty series.
 
     modelProducer.runTransaction {
-        // Block 1 → BG layer (layer 0, start axis)
+        // Block 1 → Basal layer (layer 0, end axis)
+        lineModel {
+            if (input.basalData.profileBasal.size >= 2) {
+                val pts = input.basalData.profileBasal
+                    .map { timestampToX(it.timestamp, minTimestamp) to it.value }
+                    .sortedBy { it.first }
+                series(x = pts.map { it.first }, y = pts.map { it.second })
+            } else {
+                // Dummy series - invisible at y=0
+                series(x = listOf(0.0, 1.0), y = listOf(0.0, 0.0))
+            }
+
+            if (input.basalData.actualBasal.size >= 2) {
+                val pts = input.basalData.actualBasal
+                    .map { timestampToX(it.timestamp, minTimestamp) to it.value }
+                    .sortedBy { it.first }
+                series(x = pts.map { it.first }, y = pts.map { it.second })
+            } else {
+                // Dummy series - invisible at y=0
+                series(x = listOf(0.0, 1.0), y = listOf(0.0, 0.0))
+            }
+        }
+
+        // Block 2 → BG layer (layer 1, start axis)
         lineModel {
             val withData = mutableListOf<String>()
 
@@ -723,29 +744,6 @@ private suspend fun submitBgModel(
             series(x = normalizerX(input.maxX), y = NORMALIZER_Y)
 
             activeSeries.value = withData.toList()
-        }
-
-        // Block 2 → Basal layer (layer 1, end axis)
-        lineModel {
-            if (input.basalData.profileBasal.size >= 2) {
-                val pts = input.basalData.profileBasal
-                    .map { timestampToX(it.timestamp, minTimestamp) to it.value }
-                    .sortedBy { it.first }
-                series(x = pts.map { it.first }, y = pts.map { it.second })
-            } else {
-                // Dummy series - invisible at y=0
-                series(x = listOf(0.0, 1.0), y = listOf(0.0, 0.0))
-            }
-
-            if (input.basalData.actualBasal.size >= 2) {
-                val pts = input.basalData.actualBasal
-                    .map { timestampToX(it.timestamp, minTimestamp) to it.value }
-                    .sortedBy { it.first }
-                series(x = pts.map { it.first }, y = pts.map { it.second })
-            } else {
-                // Dummy series - invisible at y=0
-                series(x = listOf(0.0, 1.0), y = listOf(0.0, 0.0))
-            }
         }
 
         // Block 3 → Target line layer (layer 2, start axis)
