@@ -69,6 +69,14 @@ import kotlin.math.round
 /** Keep the upright basal overlay small so low glucose values remain legible. */
 private const val BG_BASAL_HEIGHT_FRACTION = 0.20
 
+/** Familiar AAPS 3.x basal fills: dark blue for scheduled rate, lighter blue for a temp rate.
+ * The existing cyan actual-rate outline and dotted profile-rate line remain on top. */
+private val PROFILE_BASAL_FILL = Color(0xFF384695)
+private val TEMP_BASAL_FILL = Color(0xFF098CC6)
+
+private fun basalAxisMax(data: BasalGraphData): Double =
+    if (data.maxBasal > 0.0) data.maxBasal / BG_BASAL_HEIGHT_FRACTION else 1.0
+
 private const val SERIES_REGULAR = "regular"
 private const val SERIES_BUCKETED = "bucketed"
 private const val SERIES_PRED_IOB = "pred_iob"
@@ -199,6 +207,9 @@ fun BgGraphCompose(
     // Single model producer shared by all layers
     val modelProducer = remember { CartesianChartModelProducer() }
     val treatmentLabelData = remember { TreatmentLabelData() }
+    // Stable holder keeps the original chart identity and shared scrolling/zooming unchanged.
+    val basalFillData = remember { BasalFillData() }
+    val basalFillDecoration = remember(basalFillData) { BaseAndTempBasalFill(basalFillData) }
 
     // Colors from theme (stable - won't change)
     val regularColor = AapsTheme.generalColors.originalBgValue
@@ -248,7 +259,7 @@ fun BgGraphCompose(
     val latestModelInput by rememberUpdatedState(modelInput)
     LaunchedEffect(modelProducer) {
         snapshotFlow { latestModelInput }.collect { input ->
-            submitBgModel(modelProducer, startAxisRangeProvider, activeSeriesState, treatmentLabelData, input)
+            submitBgModel(modelProducer, startAxisRangeProvider, activeSeriesState, treatmentLabelData, basalFillData, input)
         }
     }
 
@@ -337,12 +348,13 @@ fun BgGraphCompose(
         )
     }
 
-    // Actual delivered basal: upright solid step area filled down to the zero baseline.
+    // The solid cyan line traces the *actual* rate. The dark/light areas are rendered
+    // separately beneath it, so a temp rate no longer paints over every normal-basal period.
     val actualBasalLine = remember(basalColor) {
         LineCartesianLayer.Line(
             fill = LineCartesianLayer.LineFill.single(Fill(basalColor)),
-            stroke = LineCartesianLayer.LineStroke.Continuous(thickness = 1.dp),
-            areaFill = LineCartesianLayer.AreaFill.single(Fill(basalColor)),
+            stroke = LineCartesianLayer.LineStroke.Continuous(thickness = 1.5.dp),
+            areaFill = null,
             interpolator = Square
         )
     }
@@ -447,9 +459,7 @@ fun BgGraphCompose(
     }
 
     // Separate basal axis: zero is at the bottom; the tallest basal step reaches 20% of BG height.
-    val basalMaxY = remember(basalData.maxBasal) {
-        if (basalData.maxBasal > 0.0) basalData.maxBasal / BG_BASAL_HEIGHT_FRACTION else 1.0
-    }
+    val basalMaxY = remember(basalData.maxBasal) { basalAxisMax(basalData) }
 
     // =========================================================================
     // Decorations
@@ -476,8 +486,8 @@ fun BgGraphCompose(
     val inspectLine = rememberInspectLine(inspect, dotOnReading = true)
 
     val clockChanges = rememberClockChangeDecoration(minTimestamp, maxTimestamp, bgReadings, showIcon = true)
-    val decorations = remember(inRangeBox, nowLine, clockChanges, inspectLine) {
-        listOfNotNull(inRangeBox, nowLine, clockChanges, treatmentLabelDecoration, inspectLine)
+    val decorations = remember(basalFillDecoration, inRangeBox, nowLine, clockChanges, treatmentLabelDecoration, inspectLine) {
+        listOfNotNull(basalFillDecoration, inRangeBox, nowLine, clockChanges, treatmentLabelDecoration, inspectLine)
     }
 
     // =========================================================================
@@ -595,6 +605,7 @@ private suspend fun submitBgModel(
     startAxisRangeProvider: MutableYRangeProvider,
     activeSeries: MutableState<List<String>>,
     treatmentLabelData: TreatmentLabelData,
+    basalFillData: BasalFillData,
     input: BgModelInput
 ) {
     val minTimestamp = input.minTimestamp
@@ -679,6 +690,12 @@ private suspend fun submitBgModel(
 
     // Keep the label data alongside the chart model. No treatment timestamps or doses change.
     treatmentLabelData.markers = markers
+    // Colour basal intervals based on the displayed delivered rate vs scheduled profile.
+    // This is presentation-only; no insulin calculation or basal data is altered.
+    basalFillData.snapshot = BasalFillSnapshot(
+        segments = basalFillSegments(input.basalData, minTimestamp),
+        maxRateOnAxis = basalAxisMax(input.basalData)
+    )
 
     // Note: do NOT early-return when there are no BG points. With a clean DB the chart must
     // still build its frame (axes, now-line, in-range belt) via the normalizer + dummy layers,
@@ -831,6 +848,97 @@ private suspend fun submitBgModel(
         // would re-submit the same partials and get silently skipped, never picking up the
         // updated startAxisRangeProvider.
         extras { it[BG_VISIBLE_RANGE_KEY] = visibleTimeRange?.first to visibleTimeRange?.second }
+    }
+}
+
+/** A single constant-rate interval on the BG graph's shared time axis, in minutes. */
+private data class BasalFillSegment(val startX: Double, val endX: Double, val rate: Double, val isTemp: Boolean)
+
+private data class BasalFillSnapshot(val segments: List<BasalFillSegment>, val maxRateOnAxis: Double)
+
+/** Stable display data; updated with the Vico model so scrolling never remounts the chart. */
+private class BasalFillData {
+    @Volatile var snapshot: BasalFillSnapshot = BasalFillSnapshot(emptyList(), 1.0)
+}
+
+/**
+ * AAPS stores scheduled and actual basal as sparse step series (one entry per rate change).
+ * Split the timeline at every change in EITHER series, then compare their effective values.
+ * When they match the delivered-area is dark blue; when different it is light blue.
+ * Note: if a temporary basal happens to equal the profile rate, these two value-only
+ * series cannot distinguish it from an ordinary basal interval.
+ */
+private fun basalFillSegments(data: BasalGraphData, minTimestamp: Long): List<BasalFillSegment> {
+    val scheduled = data.profileBasal.sortedBy { it.timestamp }
+    val delivered = data.actualBasal.sortedBy { it.timestamp }
+    if (scheduled.size < 2 || delivered.size < 2) return emptyList()
+
+    val from = maxOf(scheduled.first().timestamp, delivered.first().timestamp)
+    val to = minOf(scheduled.last().timestamp, delivered.last().timestamp)
+    if (to <= from) return emptyList()
+
+    val boundaries = (listOf(from, to) +
+        scheduled.map { it.timestamp }.filter { it > from && it < to } +
+        delivered.map { it.timestamp }.filter { it > from && it < to })
+        .distinct().sorted()
+
+    var s = 0
+    var d = 0
+    return buildList {
+        for (i in 0 until boundaries.lastIndex) {
+            val start = boundaries[i]
+            val end = boundaries[i + 1]
+            while (s + 1 < scheduled.size && scheduled[s + 1].timestamp <= start) s++
+            while (d + 1 < delivered.size && delivered[d + 1].timestamp <= start) d++
+            val actualRate = delivered[d].value
+            if (end <= start || actualRate <= 0.0) continue
+            val profileRate = scheduled[s].value
+            add(BasalFillSegment(
+                startX = timestampToX(start, minTimestamp),
+                endX = timestampToX(end, minTimestamp),
+                rate = actualRate,
+                isTemp = kotlin.math.abs(actualRate - profileRate) > 0.0001
+            ))
+        }
+    }
+}
+
+/**
+ * Underlay dark/bright blue basal rate blocks, aligned to the BG chart's existing
+ * horizontal transformation. Vico draws the cyan actual-rate and dotted profile-rate
+ * outlines over these areas; the BG points, predictions and treatments draw as before.
+ */
+private class BaseAndTempBasalFill(private val data: BasalFillData) : Decoration {
+    override fun drawUnderLayers(context: CartesianDrawingContext) {
+        with(context) {
+            val current = data.snapshot
+            if (current.segments.isEmpty() || current.maxRateOnAxis <= 0.0 || ranges.xStep == 0.0) return
+            val plotLeft = layerBounds.left
+            val plotRight = layerBounds.right
+            val plotTop = layerBounds.top
+            val plotBottom = layerBounds.bottom
+            val plotHeight = layerBounds.height
+            val xOrigin = plotLeft + layerDimensions.startPadding - scroll
+            val xScale = layerDimensions.xSpacing / ranges.xStep.toFloat()
+
+            with(mutableDrawScope) {
+                current.segments.forEach { segment ->
+                    val rawLeft = xOrigin + xScale * (segment.startX - ranges.minX).toFloat()
+                    val rawRight = xOrigin + xScale * (segment.endX - ranges.minX).toFloat()
+                    if (rawRight <= plotLeft || rawLeft >= plotRight) return@forEach
+                    val left = rawLeft.coerceIn(plotLeft, plotRight)
+                    val right = rawRight.coerceIn(plotLeft, plotRight)
+                    val top = (plotBottom - (segment.rate / current.maxRateOnAxis).toFloat() * plotHeight)
+                        .coerceIn(plotTop, plotBottom)
+                    if (right <= left || top >= plotBottom) return@forEach
+                    drawRect(
+                        color = if (segment.isTemp) TEMP_BASAL_FILL else PROFILE_BASAL_FILL,
+                        topLeft = Offset(left, top),
+                        size = Size(right - left, plotBottom - top)
+                    )
+                }
+            }
+        }
     }
 }
 
