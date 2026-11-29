@@ -869,8 +869,9 @@ private fun createInvisibleTreatmentLine() = LineCartesianLayer.Line(
 
 /** Rotate treatment amounts upwards from left to right, like the older AAPS BG graph. */
 private const val TREATMENT_LABEL_ANGLE = -45f
-/** Clear space between the BG-linked treatment anchor and the nearest edge of its number. */
-private val TREATMENT_LABEL_CLEARANCE = 18.dp
+/** Vertical clearance from the treatment anchor to each rotated label's nearest edge. */
+private val BOLUS_LABEL_CLEARANCE = 12.dp
+private val CARBS_LABEL_CLEARANCE = 18.dp
 private val TREATMENT_LABEL_EDGE = 3.dp
 
 /**
@@ -904,7 +905,8 @@ private class TreatmentAmountLabels(
                 // Round floating-point amounts to readable treatment precision; no dose is changed.
                 val rounded = if (insulin) round(marker.amount * 100.0) / 100.0
                     else round(marker.amount * 10.0) / 10.0
-                val text = rounded.toString().removeSuffix(".0")
+                val amountText = rounded.toString().removeSuffix(".0")
+                val text = if (insulin) amountText else "${amountText}g"
                 val bounds = component.getBounds(
                     context = context,
                     text = text,
@@ -924,7 +926,7 @@ private class TreatmentAmountLabels(
                 val maxCenterY = layerBounds.bottom - halfHeight - edge
                 if (minCenterY > maxCenterY) return // Graph too short for this label.
 
-                val clearance = TREATMENT_LABEL_CLEARANCE.pixels
+                val clearance = (if (insulin) BOLUS_LABEL_CLEARANCE else CARBS_LABEL_CLEARANCE).pixels
                 val desiredCenterY = if (insulin) {
                     y - halfHeight - clearance
                 } else {
