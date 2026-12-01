@@ -238,7 +238,8 @@ fun BgGraphCompose(
     // Stable range-provider instance for the start (BG) axis — created once, mutated in place by
     // submitBgModel rather than recreated (see MutableYRangeProvider).
     val startAxisRangeProvider = remember {
-        val initialScale = niceScale(chartConfig.lowMark, chartConfig.highMark)
+        // V3-style BG axis starts at zero, reserving the lower portion for the basal area.
+        val initialScale = niceScale(0.0, chartConfig.highMark)
         MutableYRangeProvider(maxX = maxX, minY = initialScale.min, maxY = initialScale.max)
     }
 
@@ -437,11 +438,13 @@ fun BgGraphCompose(
 
     val treatmentLines = remember(insulinColor, carbsColor, bgCheckColor, bgCheckPainter) {
         buildList {
+            // Reintroduce small, precise timestamp markers at the glucose curve.
+            // The diagonal numerical labels remain in the Decoration above/below the curve.
             for (tier in MarkerTier.entries) {
-                add(createInvisibleTreatmentLine())
+                add(createMarkerLine(insulinColor, ::invertedTriangleShape, tier.markerSize))
             }
             for (tier in MarkerTier.entries) {
-                add(createInvisibleTreatmentLine())
+                add(createMarkerLine(carbsColor, ::triangleBelowShape, tier.markerSize))
             }
             add(
                 LineCartesianLayer.Line(
@@ -621,13 +624,10 @@ private suspend fun submitBgModel(
     val maxBgY = if (allBgValues.isNotEmpty()) maxOf(allBgValues.max(), chartConfig.highMark) else chartConfig.highMark
     val minBgY = if (allBgValues.isNotEmpty()) minOf(allBgValues.min(), chartConfig.lowMark) else chartConfig.lowMark
 
-    // Windowed axis min/max: BG values within the visible scroll/zoom window (not the full
-    // loaded range), floored/ceiled at chartConfig.lowMark/highMark (the "Low mark"/"High mark"
-    // target-range preferences) so the axis never shrinks past the configured target range —
-    // but also never stays locked at a fixed 0 floor when real data sits well above it, which
-    // used to leave a large empty band under the curve. niceScale(...) rounds both bounds out
-    // a little, to a grid of about a tenth of the range, instead of using the raw data values;
-    // the labels are placed apart from that (NiceVerticalAxisItemPlacer).
+    // V3-style glucose scale: the visible window still determines the upper bound, but its
+    // lower bound stays at zero so basal has the space below the glucose trace it had in V3.
+    // The basal layer has its OWN hidden 0-based axis, and remains 20% of the graph height.
+    // niceScale(...) continues to round the upper bound for readable glucose-axis labels.
     // Mutate the stable provider in place (see MutableYRangeProvider) — Vico picks
     // up the new values when it processes the transaction submitted below, without ever
     // recreating BG's chart object.
@@ -648,8 +648,7 @@ private suspend fun submitBgModel(
     val realValues = realPoints.axisValues()
     val predictionValues = predictionPoints.axisValues()
     val dataMax = bgAxisTop(realValues.maxOrNull(), predictionValues.maxOrNull(), chartConfig.highMark, input.predictionHeadroom)
-    val dataMin = minOf(realValues.minOrNull() ?: chartConfig.lowMark, predictionValues.minOrNull() ?: chartConfig.lowMark, chartConfig.lowMark)
-    val niceBgScale = niceScale(dataMin, dataMax)
+    val niceBgScale = niceScale(0.0, dataMax)
     startAxisRangeProvider.maxX = input.maxX
     startAxisRangeProvider.minY = niceBgScale.min
     startAxisRangeProvider.maxY = niceBgScale.max
@@ -967,12 +966,6 @@ private class TreatmentLabelData {
     @Volatile var markers: TreatmentMarkers = TreatmentMarkers(emptyList(), emptyList(), emptyList())
 }
 
-/** The six treatment series still exist for chart synchronization, but no longer draw triangles. */
-private fun createInvisibleTreatmentLine() = LineCartesianLayer.Line(
-    fill = LineCartesianLayer.LineFill.single(Fill(Color.Transparent)),
-    areaFill = null
-)
-
 /** Rotate treatment amounts upwards from left to right, like the older AAPS BG graph. */
 private const val TREATMENT_LABEL_ANGLE = -45f
 /** Vertical clearance from the treatment anchor to each rotated label's nearest edge. */
@@ -990,10 +983,10 @@ private class TreatmentAmountLabels(
     carbsColor: Color
 ) : Decoration {
     private val insulinText = TextComponent(
-        textStyle = TextStyle(color = insulinColor, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        textStyle = TextStyle(color = insulinColor, fontSize = 12.sp, fontWeight = FontWeight.Medium)
     )
     private val carbsText = TextComponent(
-        textStyle = TextStyle(color = carbsColor, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        textStyle = TextStyle(color = carbsColor, fontSize = 12.sp, fontWeight = FontWeight.Medium)
     )
 
     override fun drawOverLayers(context: CartesianDrawingContext) {
