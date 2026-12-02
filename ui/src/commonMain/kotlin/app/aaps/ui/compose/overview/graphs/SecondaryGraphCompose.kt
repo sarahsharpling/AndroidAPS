@@ -313,9 +313,8 @@ fun SecondaryGraphCompose(
 
                     SeriesType.IOB        -> {
                         addPoints(processedIob, SeriesSlot.IobLine)
-                        addPoints(processedIobTreatments.smallSmbs, SeriesSlot.SmallSmb)
-                        addPoints(processedIobTreatments.mediumSmbs, SeriesSlot.MediumSmb)
-                        addPoints(processedIobTreatments.largeSmbs, SeriesSlot.LargeSmb)
+                        // SMB markers now appear on the main BG chart (AAPS graph test Round 8).
+                        // Keep the underlying IOB values and other treatment overlays unchanged.
                         addPoints(processedIobTreatments.normalBoluses, SeriesSlot.NormalBolus)
                         processedIobTreatments.extBoluses.forEach { (start, end, amount) ->
                             add(SeriesSpec(listOf(start, end), listOf(amount, amount), SeriesSlot.ExtBolus))

@@ -102,6 +102,9 @@ private val PREDICTION_SERIES = listOf(
  */
 private val MARKER_TIP_GAP = 4.dp
 
+/** The V3-like SMB row is placed above the basal area, at a fixed share of the BG chart height. */
+private const val SMB_BG_HEIGHT_FRACTION = 0.28
+
 /** Height of a marker that has no reading near it, as a share of the Y axis above its floor. */
 private const val MARKER_FALLBACK_FRACTION = 0.04
 
@@ -446,6 +449,11 @@ fun BgGraphCompose(
             for (tier in MarkerTier.entries) {
                 add(createMarkerLine(carbsColor, ::triangleBelowShape, tier.markerSize))
             }
+            // Move SMBs from the IOB panel to a separate row in the BG chart, as in AAPS 3.x.
+            // Keep three size tiers so each triangle has the same visual weight as before.
+            add(createSmbMarkerLine(insulinColor, 10.dp))
+            add(createSmbMarkerLine(insulinColor, 16.dp))
+            add(createSmbMarkerLine(insulinColor, 22.dp))
             add(
                 LineCartesianLayer.Line(
                     fill = LineCartesianLayer.LineFill.single(Fill(Color.Transparent)),
@@ -687,6 +695,11 @@ private suspend fun submitBgModel(
         fallbackY = niceBgScale.min + axisSpan * MARKER_FALLBACK_FRACTION
     )
 
+    // Use the same SMB timestamps and size tiers as the former IOB markers. The Y coordinate
+    // is purely a BG-chart display row: it does not represent a glucose or insulin value.
+    val smbOverlays = processIobOverlays(treatmentData, minTimestamp, 0.0, input.maxX)
+    val smbDisplayY = niceBgScale.min + axisSpan * SMB_BG_HEIGHT_FRACTION
+
     // Keep the label data alongside the chart model. No treatment timestamps or doses change.
     treatmentLabelData.markers = markers
     // Colour basal intervals based on the displayed delivered rate vs scheduled profile.
@@ -827,8 +840,8 @@ private suspend fun submitBgModel(
         // Drawn last on purpose: a carbs marker reaches into the curve, and under the BG layer it
         // was covered by the reading dots and the profile icon. It does cover the one reading
         // it sits on.
-        // Fixed series order, always all 7: insulin small/medium/large, carbs small/medium/large,
-        // measured glucose. An empty slot gets a clipped dummy, so the line list below is a
+        // Fixed series order, always all 10: insulin small/medium/large, carbs small/medium/large,
+        // SMB small/medium/large, measured glucose. An empty slot gets a clipped dummy, so the line list below is a
         // plain fixed list instead of something that has to be matched to the data.
         lineModel {
             fun markerSeries(markersOfTier: List<TreatmentMarker>) {
@@ -837,6 +850,13 @@ private suspend fun submitBgModel(
             }
             for (tier in MarkerTier.entries) markerSeries(markers.insulin.filter { it.tier == tier })
             for (tier in MarkerTier.entries) markerSeries(markers.carbs.filter { it.tier == tier })
+            fun smbSeries(points: List<Pair<Double, Double>>) {
+                if (points.isEmpty()) series(x = listOf(0.0, 1.0), y = MARKER_EMPTY_Y)
+                else series(x = points.map { it.first }, y = List(points.size) { smbDisplayY })
+            }
+            smbSeries(smbOverlays.smallSmbs)
+            smbSeries(smbOverlays.mediumSmbs)
+            smbSeries(smbOverlays.largeSmbs)
             val measured = markers.calibrations
             if (measured.isEmpty()) series(x = listOf(0.0, 1.0), y = MARKER_EMPTY_Y)
             else series(x = measured.map { it.first }, y = measured.map { it.second })
@@ -960,6 +980,19 @@ private fun createMarkerLine(color: Color, shapeOf: (tipInset: Float) -> Shape, 
         )
     )
 }
+
+/** A small upright triangle for an SMB: matching the original marker's colour and size. */
+private fun createSmbMarkerLine(color: Color, size: Dp): LineCartesianLayer.Line =
+    LineCartesianLayer.Line(
+        fill = LineCartesianLayer.LineFill.single(Fill(Color.Transparent)),
+        areaFill = null,
+        pointProvider = LineCartesianLayer.PointProvider.single(
+            LineCartesianLayer.Point(
+                component = ShapeComponent(fill = Fill(color), shape = TriangleShape),
+                size = size
+            )
+        )
+    )
 
 /** A stable holder avoids reconstructing the interactive Vico chart during scrolling. */
 private class TreatmentLabelData {
