@@ -105,6 +105,9 @@ private val MARKER_TIP_GAP = 4.dp
 /** The V3-like SMB row is placed above the basal area, at a fixed share of the BG chart height. */
 private const val SMB_BG_HEIGHT_FRACTION = 0.28
 
+/** Match the SMB colour (including alpha) used by AAPS 3.4.2.6. */
+private val LEGACY_SMB_COLOR = Color(0xC803A9F4)
+
 /** Height of a marker that has no reading near it, as a share of the Y axis above its floor. */
 private const val MARKER_FALLBACK_FRACTION = 0.04
 
@@ -451,9 +454,9 @@ fun BgGraphCompose(
             }
             // Move SMBs from the IOB panel to a separate row in the BG chart, as in AAPS 3.x.
             // Keep three size tiers so each triangle has the same visual weight as before.
-            add(createSmbMarkerLine(insulinColor, 14.dp))
-            add(createSmbMarkerLine(insulinColor, 20.dp))
-            add(createSmbMarkerLine(insulinColor, 26.dp))
+            add(createSmbMarkerLine(LEGACY_SMB_COLOR, 14.dp))
+            add(createSmbMarkerLine(LEGACY_SMB_COLOR, 20.dp))
+            add(createSmbMarkerLine(LEGACY_SMB_COLOR, 26.dp))
             add(
                 LineCartesianLayer.Line(
                     fill = LineCartesianLayer.LineFill.single(Fill(Color.Transparent)),
