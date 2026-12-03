@@ -451,9 +451,9 @@ fun BgGraphCompose(
             }
             // Move SMBs from the IOB panel to a separate row in the BG chart, as in AAPS 3.x.
             // Keep three size tiers so each triangle has the same visual weight as before.
-            add(createSmbMarkerLine(insulinColor, 10.dp))
-            add(createSmbMarkerLine(insulinColor, 16.dp))
-            add(createSmbMarkerLine(insulinColor, 22.dp))
+            add(createSmbMarkerLine(insulinColor, 14.dp))
+            add(createSmbMarkerLine(insulinColor, 20.dp))
+            add(createSmbMarkerLine(insulinColor, 26.dp))
             add(
                 LineCartesianLayer.Line(
                     fill = LineCartesianLayer.LineFill.single(Fill(Color.Transparent)),
