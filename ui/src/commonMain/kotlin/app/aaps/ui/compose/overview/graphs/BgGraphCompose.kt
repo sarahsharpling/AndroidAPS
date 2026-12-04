@@ -682,12 +682,13 @@ private suspend fun submitBgModel(
 
     // Treatment markers: heights come from the curve itself, so they are rebuilt with the axis
     val axisSpan = niceBgScale.max - niceBgScale.min
+    val curveReadings = input.bucketedData.ifEmpty { input.bgReadings }
     val markers = treatmentMarkers(
         boluses = treatmentData.boluses,
         carbs = treatmentData.carbs,
         calibrations = treatmentData.calibrations,
         therapyEvents = treatmentData.therapyEvents,
-        readings = input.bucketedData.ifEmpty { input.bgReadings },
+        readings = curveReadings,
         minTimestamp = minTimestamp,
         minX = 0.0,
         maxX = input.maxX,
@@ -705,6 +706,14 @@ private suspend fun submitBgModel(
 
     // Keep the label data alongside the chart model. No treatment timestamps or doses change.
     treatmentLabelData.markers = markers
+    treatmentLabelData.notes = treatmentData.therapyEvents.mapNotNull { event ->
+        val text = event.inlineNote ?: return@mapNotNull null
+        val x = timestampToX(event.timestamp, minTimestamp)
+        if (x < 0.0 || x > input.maxX) return@mapNotNull null
+        // A note has no glucose value of its own. In a sensor gap draw its text near the low band.
+        val y = interpolatedBgAt(event.timestamp, curveReadings) ?: chartConfig.lowMark
+        GraphNoteLabel(x, y, text)
+    }
     // Colour basal intervals based on the displayed delivered rate vs scheduled profile.
     // This is presentation-only; no insulin calculation or basal data is altered.
     basalFillData.snapshot = BasalFillSnapshot(
@@ -997,9 +1006,12 @@ private fun createSmbMarkerLine(color: Color, size: Dp): LineCartesianLayer.Line
         )
     )
 
+private data class GraphNoteLabel(val x: Double, val y: Double, val text: String)
+
 /** A stable holder avoids reconstructing the interactive Vico chart during scrolling. */
 private class TreatmentLabelData {
     @Volatile var markers: TreatmentMarkers = TreatmentMarkers(emptyList(), emptyList(), emptyList())
+    @Volatile var notes: List<GraphNoteLabel> = emptyList()
 }
 
 /** Rotate treatment amounts upwards from left to right, like the older AAPS BG graph. */
@@ -1023,6 +1035,11 @@ private class TreatmentAmountLabels(
     )
     private val carbsText = TextComponent(
         textStyle = TextStyle(color = carbsColor, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+    )
+
+    private val noteText = TextComponent(
+        textStyle = TextStyle(color = Color(0xFF808080), fontSize = 12.sp, fontWeight = FontWeight.Bold),
+        lineCount = 1
     )
 
     override fun drawOverLayers(context: CartesianDrawingContext) {
@@ -1080,6 +1097,41 @@ private class TreatmentAmountLabels(
             }
             data.markers.insulin.forEach { drawLabel(it, true) }
             data.markers.carbs.forEach { drawLabel(it, false) }
+
+            data.notes.forEach { note ->
+                val x = layerBounds.left + layerDimensions.startPadding +
+                    layerDimensions.xSpacing * ((note.x - ranges.minX) / ranges.xStep).toFloat() - scroll
+                val y = layerBounds.bottom -
+                    ((note.y - yRange.minY) / yRange.length).toFloat() * layerBounds.height
+                val edge = TREATMENT_LABEL_EDGE.pixels
+                val startX = x + edge
+                val right = layerBounds.right - edge
+                val top = layerBounds.top + edge
+                val bottom = layerBounds.bottom - edge
+                val availableWidth = (right - startX).toInt()
+                if (x < layerBounds.left || availableWidth < 24.dp.pixels || bottom <= top) return@forEach
+                val bounds = noteText.getBounds(
+                    context = context,
+                    text = note.text,
+                    maxWidth = availableWidth,
+                    maxHeight = (bottom - top).toInt().coerceAtLeast(1),
+                    rotationDegrees = TREATMENT_LABEL_ANGLE,
+                    pad = false
+                )
+                if (bounds.width > availableWidth || bounds.height > bottom - top) return@forEach
+                val bottomY = (y - edge).coerceIn(top + bounds.height, bottom)
+                noteText.draw(
+                    context = context,
+                    text = note.text,
+                    x = startX + bounds.width / 2f,
+                    y = bottomY - bounds.height / 2f,
+                    horizontalPosition = Position.Horizontal.Center,
+                    verticalPosition = Position.Vertical.Center,
+                    maxWidth = availableWidth,
+                    maxHeight = (bottom - top).toInt().coerceAtLeast(1),
+                    rotationDegrees = TREATMENT_LABEL_ANGLE
+                )
+            }
         }
     }
 }

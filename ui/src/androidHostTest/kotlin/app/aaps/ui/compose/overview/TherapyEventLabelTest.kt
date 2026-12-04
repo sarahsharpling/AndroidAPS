@@ -51,4 +51,18 @@ class TherapyEventLabelTest {
     fun `event without glucose or note shows its type`() {
         assertThat(therapyEventLabel(te(null, GlucoseUnit.MGDL, note = " "), "Note", profileUtil, rh)).isEqualTo("Note")
     }
+
+    @Test
+    fun `plain note is shown as one line without changing its wording`() {
+        val note = TE(timestamp = 1_000L, type = TE.Type.NOTE, note = " 6g PV +\n\n 5g Truffle ")
+        assertThat(inlineGraphNote(note)).isEqualTo("6g PV + 5g Truffle")
+    }
+
+    @Test
+    fun `blank notes, announcements and duration events stay on the belt`() {
+        val note = TE(timestamp = 1_000L, type = TE.Type.NOTE, note = "text")
+        assertThat(inlineGraphNote(note.copy(note = " "))).isNull()
+        assertThat(inlineGraphNote(note.copy(type = TE.Type.ANNOUNCEMENT))).isNull()
+        assertThat(inlineGraphNote(note.copy(duration = 60_000L))).isNull()
+    }
 }

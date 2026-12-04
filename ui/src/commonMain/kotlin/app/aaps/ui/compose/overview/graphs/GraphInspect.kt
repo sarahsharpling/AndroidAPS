@@ -465,7 +465,7 @@ fun inspectDataAt(
             therapyEvents
                 .filter { it.glucoseUserUnits != null && belongsHere(it.timestamp) }
                 .map { it.label },
-        // What the treatment belt shows at that time. The pill is drawn over the belt.
+        // Events at the selected time, including full note text when its chart label is shortened.
         runningMode = runningModes.lastOrNull { time in it.startTime..it.endTime }?.mode
             ?.takeIf { it != RM.Mode.CLOSED_LOOP && it != RM.Mode.RESUME },
         events = therapyEvents.filter { event ->
@@ -483,7 +483,7 @@ fun inspectDataAt(
  */
 internal fun beltTapTimestamp(fingerTimestamp: Long, radiusMs: Long, events: List<TherapyEventGraphPoint>): Long =
     events
-        .filter { it.isOnBelt() }
+        .filter { it.isOnBelt() && it.inlineNote == null }
         .flatMap { if (it.duration > 0) listOf(it.timestamp, endOf(it.timestamp, it.duration)) else listOf(it.timestamp) }
         .minByOrNull { abs(it - fingerTimestamp) }
         ?.takeIf { abs(it - fingerTimestamp) <= radiusMs }

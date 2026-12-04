@@ -299,7 +299,9 @@ data class TherapyEventGraphPoint(
      * Null for every other event. Events with a value are drawn inside the BG graph at that
      * value, not on the treatment belt.
      */
-    val glucoseUserUnits: Double? = null
+    val glucoseUserUnits: Double? = null,
+    /** The single-line text of a plain Note, shown directly on the glucose graph. */
+    val inlineNote: String? = null
 )
 
 /**

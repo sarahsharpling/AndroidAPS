@@ -166,6 +166,15 @@ internal fun therapyEventLabel(te: TE, typeName: String, profileUtil: ProfileUti
     }
 }
 
+/** Plain notes replace their pencil icon; other events and duration markers keep theirs. */
+internal fun inlineGraphNote(te: TE): String? =
+    te.note
+        ?.takeIf { te.type == TE.Type.NOTE && te.duration == 0L && it.isNotBlank() }
+        ?.lineSequence()
+        ?.map { it.trim() }
+        ?.filter { it.isNotEmpty() }
+        ?.joinToString(" ")
+
 @OptIn(FlowPreview::class)
 @AssistedInject
 class OverviewDataCacheImpl(
@@ -953,7 +962,8 @@ class OverviewDataCacheImpl(
                     eventType = teType,
                     label = therapyEventLabel(te, translator.translate(te.type), profileUtil, rh),
                     duration = te.duration,
-                    glucoseUserUnits = te.glucose?.let { profileUtil.fromMgdlToUnits(profileUtil.convertToMgdl(it, te.glucoseUnit)) }
+                    glucoseUserUnits = te.glucose?.let { profileUtil.fromMgdlToUnits(profileUtil.convertToMgdl(it, te.glucoseUnit)) },
+                    inlineNote = inlineGraphNote(te)
                 )
             }
 
