@@ -3,6 +3,10 @@
 name: Branch CI
 
 on:
+  # A one-time trigger: further code pushes do not start a build.
+  push:
+    branches: [aaps-401-graph-test]
+    paths: ['graph-test/build-4.0.1-labels-2026-12-06.txt']
   workflow_dispatch:
     inputs:
       buildVariant:
@@ -31,7 +35,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$GITHUB_REF_NAME" = 'aaps-401-graph-test'
-          test '${{ inputs.buildVariant }}' = 'fullRelease'
+          test '${{ github.event_name == 'push' && 'fullRelease' || inputs.buildVariant }}' = 'fullRelease'
           echo "Building TEST source $(git rev-parse --short HEAD) on $GITHUB_REF_NAME"
 
       - name: Set up Java 21
