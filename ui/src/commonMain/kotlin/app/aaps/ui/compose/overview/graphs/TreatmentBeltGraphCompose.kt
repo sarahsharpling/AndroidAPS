@@ -197,7 +197,7 @@ fun TreatmentBeltGraphCompose(
         val segments = activeRunningModeData.segments
         val activeTreatmentData = lastTreatmentData.value
         // Meter values and BG checks live in the BG graph now, at their own glucose value
-        val therapyEvents = activeTreatmentData.therapyEvents.filter { it.isOnBelt() }
+        val therapyEvents = activeTreatmentData.therapyEvents.filter { it.isOnBelt() && it.inlineGraphText == null }
 
         // Prepare running mode segment series data (all modes get a color)
         val rawModeSegments = segments.mapNotNull { segment ->

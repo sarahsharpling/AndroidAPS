@@ -483,7 +483,7 @@ fun inspectDataAt(
  */
 internal fun beltTapTimestamp(fingerTimestamp: Long, radiusMs: Long, events: List<TherapyEventGraphPoint>): Long =
     events
-        .filter { it.isOnBelt() }
+        .filter { it.isOnBelt() && it.inlineGraphText == null }
         .flatMap { if (it.duration > 0) listOf(it.timestamp, endOf(it.timestamp, it.duration)) else listOf(it.timestamp) }
         .minByOrNull { abs(it - fingerTimestamp) }
         ?.takeIf { abs(it - fingerTimestamp) <= radiusMs }

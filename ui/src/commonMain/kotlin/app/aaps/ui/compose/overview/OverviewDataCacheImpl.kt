@@ -969,7 +969,12 @@ class OverviewDataCacheImpl(
                     eventType = teType,
                     label = therapyEventLabel(te, translator.translate(te.type), profileUtil, rh),
                     duration = te.duration,
-                    glucoseUserUnits = te.glucose?.let { profileUtil.fromMgdlToUnits(profileUtil.convertToMgdl(it, te.glucoseUnit)) }
+                    glucoseUserUnits = te.glucose?.let { profileUtil.fromMgdlToUnits(profileUtil.convertToMgdl(it, te.glucoseUnit)) },
+                    inlineGraphText = if (te.duration == 0L && te.glucose == null &&
+                        (te.type == TE.Type.NOTE || te.type == TE.Type.ANNOUNCEMENT)
+                    ) te.note?.lineSequence()?.map { it.trim() }?.filter { it.isNotEmpty() }?.joinToString(" ")
+                        ?.takeIf { it.isNotEmpty() }
+                    else null
                 )
             }
 

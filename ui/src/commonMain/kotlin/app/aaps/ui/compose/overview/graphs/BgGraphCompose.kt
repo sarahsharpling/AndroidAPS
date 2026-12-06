@@ -20,6 +20,8 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -33,6 +35,7 @@ import app.aaps.core.interfaces.overview.graph.BgType
 import app.aaps.core.interfaces.overview.graph.EpsGraphPoint
 import app.aaps.core.interfaces.overview.graph.SeriesType
 import app.aaps.core.interfaces.overview.graph.TargetLineData
+import app.aaps.core.interfaces.overview.graph.TherapyEventType
 import app.aaps.core.interfaces.overview.graph.TreatmentGraphData
 import app.aaps.core.interfaces.utils.DecimalFormatter
 import app.aaps.core.ui.compose.AapsSpacing
@@ -153,6 +156,9 @@ private val BG_VISIBLE_RANGE_KEY = ExtraStore.Key<Pair<Long?, Long?>>()
  * applied yet.
  */
 private val TREATMENT_MARKERS_KEY = ExtraStore.Key<TreatmentMarkers>()
+private val INLINE_GRAPH_LABELS_KEY = ExtraStore.Key<List<InlineGraphLabel>>()
+private const val GRAPH_LABEL_ANGLE = -45f
+private data class InlineGraphLabel(val x: Double, val y: Double, val text: String, val announcement: Boolean)
 
 /**
  * A [CartesianLayerRangeProvider] backed by plain mutable fields instead of an immutable value
@@ -254,6 +260,7 @@ fun BgGraphCompose(
     val basalColor = insulinColor.copy(alpha = SECOND_TIER_ALPHA)
     val smbColor = insulinColor.copy(alpha = SECOND_TIER_ALPHA)
     val carbsColor = AapsTheme.elementColors.carbs
+    val announcementColor = AapsTheme.elementColors.announcement
     val bgCheckColor = AapsTheme.elementColors.bgCheck
 
     // Prediction colors
@@ -532,8 +539,8 @@ fun BgGraphCompose(
     // The amount at each treatment marker: insulin above it, carbs below it. A measured glucose value
     // gets its value beside it and a line to the sensor curve
     val decimalFormatter = LocalDecimalFormatter.current
-    val treatmentLabels = remember(insulinColor, carbsColor, bgCheckColor, decimalFormatter, profileUtil) {
-        TreatmentLabels(insulinColor, carbsColor, bgCheckColor, decimalFormatter) { value ->
+    val treatmentLabels = remember(insulinColor, carbsColor, bgCheckColor, announcementColor, decimalFormatter, profileUtil) {
+        TreatmentLabels(insulinColor, carbsColor, bgCheckColor, announcementColor, decimalFormatter) { value ->
             profileUtil.fromMgdlToStringInUnits(profileUtil.convertToMgdl(value, profileUtil.units))
         }
     }
@@ -750,6 +757,16 @@ private suspend fun submitBgModel(
         fallbackY = niceBgScale.min + axisSpan * MARKER_FALLBACK_FRACTION
     )
 
+    // Display-only labels use the same glucose series as the treatment markers.
+    val graphReadings = input.bucketedData.ifEmpty { input.bgReadings }
+    val inlineLabels = treatmentData.therapyEvents.mapNotNull { event ->
+        val text = event.inlineGraphText ?: return@mapNotNull null
+        val x = timestampToX(event.timestamp, minTimestamp)
+        if (x !in 0.0..input.maxX) return@mapNotNull null
+        val y = interpolatedBgAt(event.timestamp, graphReadings) ?: chartConfig.lowMark
+        InlineGraphLabel(x, y, text, event.eventType == TherapyEventType.ANNOUNCEMENT)
+    }
+
     // Note: do NOT early-return when there are no BG points. With a clean DB the chart must
     // still build its frame (axes, now-line, LOW and HIGH bands) via the normalizer + dummy layers,
     // matching the COB graph. The per-layer logic below already handles empty series.
@@ -893,6 +910,7 @@ private suspend fun submitBgModel(
         extras {
             it[BG_VISIBLE_RANGE_KEY] = visibleTimeRange?.first to visibleTimeRange?.second
             it[TREATMENT_MARKERS_KEY] = markers
+            it[INLINE_GRAPH_LABELS_KEY] = inlineLabels
         }
     }
 }
@@ -932,6 +950,7 @@ private class TreatmentLabels(
     insulinColor: Color,
     carbsColor: Color,
     private val measuredColor: Color,
+    announcementColor: Color,
     private val decimalFormatter: DecimalFormatter,
     private val formatGlucose: (Double) -> String
 ) : Decoration {
@@ -939,6 +958,14 @@ private class TreatmentLabels(
     private val insulinText = TextComponent(textStyle = TextStyle(color = insulinColor, fontSize = TREATMENT_LABEL_FONT_SIZE))
     private val carbsText = TextComponent(textStyle = TextStyle(color = carbsColor, fontSize = TREATMENT_LABEL_FONT_SIZE))
     private val measuredText = TextComponent(textStyle = TextStyle(color = measuredColor, fontSize = TREATMENT_LABEL_FONT_SIZE))
+    private val noteText = TextComponent(
+        textStyle = TextStyle(color = Color(0xFF808080), fontSize = 12.sp, fontWeight = FontWeight.Bold),
+        lineCount = 1
+    )
+    private val announcementText = TextComponent(
+        textStyle = TextStyle(color = announcementColor, fontSize = 12.sp, fontWeight = FontWeight.Bold),
+        lineCount = 1
+    )
 
     /** The line from each measured value to the sensor curve, under the readings and the icon. */
     override fun drawUnderLayers(context: CartesianDrawingContext) {
@@ -985,30 +1012,30 @@ private class TreatmentLabels(
                 box.top >= layerBounds.top && box.bottom <= layerBounds.bottom &&
                     box.left >= layerBounds.left && box.right <= layerBounds.right &&
                     placed.none { it.overlaps(box) }
-            fun drawLabel(label: TextComponent, text: String, marker: TreatmentMarker, above: Boolean) {
+            fun drawAngledLabel(label: TextComponent, text: String, marker: TreatmentMarker, above: Boolean) {
                 val x = canvasX(marker.x)
                 if (x < layerBounds.left || x > layerBounds.right) return
-                val width = label.getWidth(context, text)
-                val height = label.getHeight(context, text)
+                if (text.isEmpty()) return
+                val bounds = label.getBounds(context = context, text = text, rotationDegrees = GRAPH_LABEL_ANGLE, pad = false)
+                val w = bounds.width / 2f
+                val h = bounds.height / 2f
                 val reading = canvasY(marker.y)
                 val half = halfBox(marker.tier)
-                // On the far side of the marker
-                val edgeY = if (above) reading - half - air else reading + half + air
-                val endTop = if (above) edgeY - height else edgeY
-                val endBox = Rect(x - width / 2, endTop, x + width / 2, endTop + height)
-                if (fits(endBox)) {
-                    placed += endBox
-                    label.draw(context, text, x, edgeY, verticalPosition = if (above) Position.Vertical.Top else Position.Vertical.Bottom)
-                    return
-                }
-                // Beside the marker, at the height of its middle
-                val centerY = if (above) reading - half / 2 else reading + half / 2
-                val sideX = x + half + air
-                val sideBox = Rect(sideX, centerY - height / 2, sideX + width, centerY + height / 2)
-                if (fits(sideBox)) {
-                    placed += sideBox
-                    label.draw(context, text, sideX, centerY, horizontalPosition = Position.Horizontal.End)
-                }
+                val acrossY = if (above) reading - half - air - h else reading + half + air + h
+                val besideY = if (above) reading - half / 2f else reading + half / 2f
+                val dx = half + air + w
+                val centre = listOf(Offset(x, acrossY), Offset(x + dx, besideY), Offset(x - dx, besideY))
+                    .firstOrNull { fits(Rect(it.x - w, it.y - h, it.x + w, it.y + h)) } ?: return
+                placed += Rect(centre.x - w, centre.y - h, centre.x + w, centre.y + h)
+                label.draw(
+                    context = context,
+                    text = text,
+                    x = centre.x,
+                    y = centre.y,
+                    horizontalPosition = Position.Horizontal.Center,
+                    verticalPosition = Position.Vertical.Center,
+                    rotationDegrees = GRAPH_LABEL_ANGLE
+                )
             }
             // A measured value first: it is a glucose value, the strongest kind of mark on this graph.
             // Beside the icon, on its right, or on its left near the right edge
@@ -1027,10 +1054,45 @@ private class TreatmentLabels(
                 measuredText.draw(context, text, box.left, y, horizontalPosition = Position.Horizontal.End)
             }
             for (marker in markers.insulin.sortedByDescending { it.amount }) {
-                drawLabel(insulinText, formatBolusLabel(marker.amount, decimalFormatter), marker, above = true)
+                drawAngledLabel(insulinText, decimalFormatter.to2Decimal(marker.amount), marker, above = true)
             }
             for (marker in markers.carbs.sortedByDescending { it.amount }) {
-                drawLabel(carbsText, formatCarbsLabel(marker.amount, decimalFormatter), marker, above = false)
+                val amount = formatCarbsLabel(marker.amount, decimalFormatter)
+                if (amount.isNotEmpty()) drawAngledLabel(carbsText, "${amount}g", marker, above = false)
+            }
+
+            // Start the diagonal near the glucose trace. Use the left side near the right edge
+            // so a note can still be read in landscape without covering the axes.
+            for (event in model.extraStore.getOrNull(INLINE_GRAPH_LABELS_KEY).orEmpty()) {
+                val label = if (event.announcement) announcementText else noteText
+                val x = canvasX(event.x)
+                if (x < layerBounds.left || x > layerBounds.right) continue
+                val y = canvasY(event.y)
+                val top = layerBounds.top + air
+                val bottom = layerBounds.bottom - air
+                val maxHeight = (bottom - top).toInt()
+                if (maxHeight <= 0) continue
+                for (right in listOf(true, false)) {
+                    val available = if (right) layerBounds.right - x else x - layerBounds.left
+                    val maxWidth = (available - 2 * air).toInt()
+                    if (maxWidth < 24.dp.pixels) continue
+                    val bounds = label.getBounds(
+                        context = context, text = event.text, maxWidth = maxWidth, maxHeight = maxHeight,
+                        rotationDegrees = GRAPH_LABEL_ANGLE, pad = false
+                    )
+                    if (bounds.height > maxHeight || bounds.width > maxWidth) continue
+                    val left = if (right) x + air else x - air - bounds.width
+                    val bottomY = (y - air).coerceIn(top + bounds.height, bottom)
+                    val box = Rect(left, bottomY - bounds.height, left + bounds.width, bottomY)
+                    if (!fits(box)) continue
+                    placed += box
+                    label.draw(
+                        context = context, text = event.text, x = box.center.x, y = box.center.y,
+                        horizontalPosition = Position.Horizontal.Center, verticalPosition = Position.Vertical.Center,
+                        maxWidth = maxWidth, maxHeight = maxHeight, rotationDegrees = GRAPH_LABEL_ANGLE
+                    )
+                    break
+                }
             }
         }
     }
