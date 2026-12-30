@@ -1,0 +1,1 @@
+One signed AAPS 4.0.2 graph test build using the official 4.0.2 release plus the user's ported 4.0.1 graph modifications. Test on Samsung Virtual Pump; do not install on the live Pixel DASH setup.
